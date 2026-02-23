@@ -132,50 +132,59 @@
       cursor: not-allowed;
     }
 
-    /* ── Result card ── */
-    .result-card {
-      margin-top: 28px;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 24px 48px;
-      text-align: center;
-      min-width: 250px;
-      opacity: 0;
-      transform: translateY(10px) scale(0.97);
-      transition:
-        opacity   0.45s cubic-bezier(0.34, 1.56, 0.64, 1),
-        transform 0.45s cubic-bezier(0.34, 1.56, 0.64, 1);
-      pointer-events: none;
+    /* ── Ivan Mode switch ── */
+    .ivan-switch-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 32px;
     }
-    .result-card.show {
-      opacity: 1;
-      transform: translateY(0) scale(1);
-      pointer-events: auto;
-    }
-    .result-eyebrow {
-      font-size: 10px;
+    .ivan-switch-label {
+      font-size: 13px;
       font-weight: 600;
-      text-transform: uppercase;
-      letter-spacing: 1.4px;
       color: var(--text-secondary);
-      margin-bottom: 10px;
+      user-select: none;
+      transition: color 0.22s ease;
     }
-    .result-name {
-      font-size: 23px;
-      font-weight: 700;
+    .ivan-switch-label.on {
       color: var(--text-primary);
-      line-height: 1.2;
-      margin-bottom: 10px;
     }
-    .result-badge {
-      display: inline-block;
-      background: var(--pill-bg);
-      border-radius: 50px;
-      padding: 4px 14px;
-      font-size: 12px;
-      color: var(--text-secondary);
-      font-weight: 500;
+    .ivan-switch {
+      position: relative;
+      width: 44px;
+      height: 24px;
+      flex-shrink: 0;
+    }
+    .ivan-switch input {
+      opacity: 0;
+      width: 0;
+      height: 0;
+    }
+    .ivan-slider {
+      position: absolute;
+      inset: 0;
+      background: var(--border);
+      border-radius: 24px;
+      cursor: pointer;
+      transition: background 0.25s ease;
+    }
+    .ivan-slider::before {
+      content: '';
+      position: absolute;
+      left: 3px;
+      top: 3px;
+      width: 18px;
+      height: 18px;
+      background: #fff;
+      border-radius: 50%;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.18);
+      transition: transform 0.25s ease;
+    }
+    .ivan-switch input:checked + .ivan-slider {
+      background: #f5a623;
+    }
+    .ivan-switch input:checked + .ivan-slider::before {
+      transform: translateX(20px);
     }
 
     /* ── Mode label ── */
@@ -270,6 +279,14 @@
   <button class="toggle-btn"        id="btnBeverage" onclick="setMode('beverage')">☕ &nbsp;Beverage</button>
 </div>
 
+<div class="ivan-switch-row">
+  <span class="ivan-switch-label" id="ivanLabel">⭐ Ivan Mode</span>
+  <label class="ivan-switch">
+    <input type="checkbox" id="ivanToggle" onchange="toggleIvanMode()">
+    <span class="ivan-slider"></span>
+  </label>
+</div>
+
 <div class="wheel-section">
   <p class="mode-label" id="modeLabel">Food</p>
   <div class="wheel-frame">
@@ -277,11 +294,6 @@
     <canvas id="wheelCanvas"></canvas>
   </div>
   <button class="spin-btn" id="spinBtn" onclick="spinWheel()">Spin</button>
-  <div class="result-card" id="resultCard">
-    <div class="result-eyebrow">Today's pick</div>
-    <div class="result-name"  id="resultName"></div>
-    <div class="result-badge" id="resultFloor"></div>
-  </div>
 </div>
 
 <script>
@@ -302,7 +314,7 @@ const DATA = {
     { name: "Hot & Roll",               floor: "Upper Ground (UG)" },
     { name: "KFC",                       floor: "Ground Floor (G)" },
     { name: "Kimchi Rang",              floor: "Lower Ground 1 (LG1)" },
-    { name: "KongFu Soup",             floor: "Ground Floor (G)" },
+    { name: "KongFu Soup (Mala)",       floor: "Ground Floor (G)" },
     { name: "MammaBunz",               floor: "Lower Ground 1 (LG1)" },
     { name: "Mee Tarik Faizal Kong",   floor: "Lower Ground 1 (LG1)" },
     { name: "Noodles Expert",          floor: "Lower Ground 1 (LG1)" },
@@ -345,14 +357,42 @@ const PALETTES = {
   beverage: ['#EFF4FF', '#E2EBFF', '#D5E2FF', '#C8D9FF', '#BBD0FF'],
 };
 
+const IVAN_BOOSTED  = 'Tian Tian Braised Chicken';
+const IVAN_PALETTE  = ['#FFF8E1', '#FFECB3', '#FFE082', '#FFD54F', '#FFCA28'];
+
 /* ═══════════════════════════════════════════════
    STATE
 ═══════════════════════════════════════════════ */
 let mode      = 'food';
+let ivanMode  = false;
 let items     = DATA.food;
-let angle     = -Math.PI / 2;   // 12 o'clock position
+let angle     = -Math.PI / 2;
 let spinning  = false;
 let winnerIdx = -1;
+
+/* ═══════════════════════════════════════════════
+   WEIGHTED SLICES
+   Returns array of radian sizes per item.
+═══════════════════════════════════════════════ */
+function getSliceAngles() {
+  const n   = items.length;
+  const TAU = 2 * Math.PI;
+
+  if (ivanMode && mode === 'food') {
+    const boostedIdx = items.findIndex(i => i.name === IVAN_BOOSTED);
+    return items.map((_, i) =>
+      i === boostedIdx ? TAU * 0.5 : (TAU * 0.5) / (n - 1)
+    );
+  }
+  return items.map(() => TAU / n);
+}
+
+function getCumulativeAngles() {
+  const slices = getSliceAngles();
+  const cum = [0];
+  for (let i = 0; i < slices.length; i++) cum.push(cum[i] + slices[i]);
+  return { slices, cum };
+}
 
 const canvas = document.getElementById('wheelCanvas');
 const ctx    = canvas.getContext('2d');
@@ -375,43 +415,48 @@ function drawWheel() {
   const cx = W / 2, cy = H / 2;
   const R  = Math.min(cx, cy) - 4;
   const n  = items.length;
-  const sliceAngle = (2 * Math.PI) / n;
-  const pal = PALETTES[mode];
+  const { slices, cum } = getCumulativeAngles();
+  const useIvanPal = ivanMode && mode === 'food';
+  const pal = useIvanPal ? IVAN_PALETTE : PALETTES[mode];
+  const boostedIdx = useIvanPal
+    ? items.findIndex(i => i.name === IVAN_BOOSTED) : -1;
 
   ctx.clearRect(0, 0, W, H);
 
-  /* ── segments ── */
   for (let i = 0; i < n; i++) {
-    const a0 = angle + i * sliceAngle;
-    const a1 = a0 + sliceAngle;
+    const a0 = angle + cum[i];
+    const a1 = angle + cum[i + 1];
 
     ctx.beginPath();
     ctx.moveTo(cx, cy);
     ctx.arc(cx, cy, R, a0, a1);
     ctx.closePath();
 
-    /* winner gets a bright white highlight */
-    ctx.fillStyle = (i === winnerIdx) ? '#ffffff' : pal[i % pal.length];
+    if (i === winnerIdx) {
+      ctx.fillStyle = '#ffffff';
+    } else if (i === boostedIdx) {
+      ctx.fillStyle = '#FFB300';
+    } else {
+      ctx.fillStyle = pal[i % pal.length];
+    }
     ctx.fill();
 
-    /* crisp dividers */
     ctx.strokeStyle = 'rgba(255,255,255,0.92)';
     ctx.lineWidth   = 2;
     ctx.stroke();
 
-    /* ── label ── */
     ctx.save();
     ctx.translate(cx, cy);
-    ctx.rotate(a0 + sliceAngle / 2);
+    ctx.rotate(a0 + slices[i] / 2);
 
-    /* font & truncation scale with segment count */
-    const fontSize = n >= 24 ? 8 : n >= 16 ? 9.5 : 11;
-    const maxChars = n >= 24 ? 14 : n >= 16 ? 18 : 22;
+    const isBig = slices[i] > Math.PI / 6;
+    const fontSize = isBig ? 14 : (n >= 24 ? 8 : n >= 16 ? 9.5 : 11);
+    const maxChars = isBig ? 28 : (n >= 24 ? 14 : n >= 16 ? 18 : 22);
 
     ctx.font         = `600 ${fontSize}px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
     ctx.textAlign    = 'right';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle    = (i === winnerIdx) ? '#000000' : '#2d2d2d';
+    ctx.fillStyle    = (i === winnerIdx || i === boostedIdx) ? '#000000' : '#2d2d2d';
 
     let label = items[i].name;
     if (label.length > maxChars) label = label.slice(0, maxChars - 1) + '\u2026';
@@ -420,14 +465,12 @@ function drawWheel() {
     ctx.restore();
   }
 
-  /* ── outer ring ── */
   ctx.beginPath();
   ctx.arc(cx, cy, R, 0, 2 * Math.PI);
   ctx.strokeStyle = 'rgba(0,0,0,0.06)';
   ctx.lineWidth   = 1.5;
   ctx.stroke();
 
-  /* ── centre hub ── */
   ctx.beginPath();
   ctx.arc(cx, cy, 21, 0, 2 * Math.PI);
   ctx.fillStyle = '#262626';
@@ -455,7 +498,6 @@ function spinWheel() {
   winnerIdx = -1;
 
   document.getElementById('spinBtn').disabled = true;
-  document.getElementById('resultCard').classList.remove('show');
   document.getElementById('winnerBanner').classList.remove('show');
 
   /* random total rotation: 7–12 full spins + a random landing offset */
@@ -484,40 +526,59 @@ function spinWheel() {
    RESULT
 ═══════════════════════════════════════════════ */
 function revealResult() {
-  const n          = items.length;
-  const sliceAngle = (2 * Math.PI) / n;
+  const { cum } = getCumulativeAngles();
+  const n = items.length;
 
-  /* which segment sits under the 12 o'clock pointer? */
   const pointer    = -Math.PI / 2;
   const normalized = ((pointer - angle) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
-  winnerIdx        = Math.floor(normalized / sliceAngle) % n;
 
-  drawWheel(); /* redraw with winner highlighted */
+  winnerIdx = n - 1;
+  for (let i = 0; i < n; i++) {
+    if (normalized < cum[i + 1]) { winnerIdx = i; break; }
+  }
+
+  drawWheel();
 
   const winner = items[winnerIdx];
 
-  /* bottom card */
-  document.getElementById('resultName').textContent  = winner.name;
-  document.getElementById('resultFloor').textContent = winner.floor;
-
-  /* top banner */
   document.getElementById('winnerBannerName').textContent  = winner.name;
   document.getElementById('winnerBannerFloor').textContent = winner.floor;
   document.getElementById('winnerIcon').textContent = mode === 'food' ? '🍜' : '☕';
 
-  /* animate both in */
   requestAnimationFrame(() => {
-    document.getElementById('resultCard').classList.add('show');
     document.getElementById('winnerBanner').classList.add('show');
   });
 
-  /* optional haptic on mobile */
   if (navigator.vibrate) navigator.vibrate(80);
+}
+
+/* ═══════════════════════════════════════════════
+   IVAN MODE TOGGLE
+═══════════════════════════════════════════════ */
+function toggleIvanMode() {
+  if (spinning) {
+    document.getElementById('ivanToggle').checked = ivanMode;
+    return;
+  }
+  ivanMode = document.getElementById('ivanToggle').checked;
+  document.getElementById('ivanLabel').classList.toggle('on', ivanMode);
+
+  updateModeLabel();
+  angle     = -Math.PI / 2;
+  winnerIdx = -1;
+  document.getElementById('winnerBanner').classList.remove('show');
+  drawWheel();
 }
 
 /* ═══════════════════════════════════════════════
    MODE SWITCH
 ═══════════════════════════════════════════════ */
+function updateModeLabel() {
+  let label = mode === 'food' ? 'Food' : 'Beverage';
+  if (ivanMode && mode === 'food') label = "⭐ Ivan's Food";
+  document.getElementById('modeLabel').textContent = label;
+}
+
 function setMode(newMode) {
   if (newMode === mode || spinning) return;
 
@@ -526,13 +587,10 @@ function setMode(newMode) {
 
   document.getElementById('btnFood').classList.toggle('active',     mode === 'food');
   document.getElementById('btnBeverage').classList.toggle('active', mode === 'beverage');
-  document.getElementById('modeLabel').textContent =
-    mode === 'food' ? 'Food' : 'Beverage';
+  updateModeLabel();
 
-  /* reset state */
   angle     = -Math.PI / 2;
   winnerIdx = -1;
-  document.getElementById('resultCard').classList.remove('show');
   document.getElementById('winnerBanner').classList.remove('show');
 
   drawWheel();
